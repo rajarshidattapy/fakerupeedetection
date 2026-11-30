@@ -2,3 +2,4 @@
 backend/rupee_screen
 backend/*.o
 __pycache__/
+.streamlit/

@@ -15,8 +15,6 @@ from flask import Flask, jsonify, request, send_from_directory
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCES = ROOT / "model" / "references"
 ALLOWED = {".jpg", ".jpeg", ".png", ".webp"}
-DEMO_FILENAME_TOKENS = ("images", "50")
-
 app = Flask(__name__, static_folder=str(ROOT), static_url_path="")
 
 
@@ -137,11 +135,12 @@ def analyze(encoded: bytes) -> dict:
     }
     if not references:
         result.update({
-            "classification": "REFERENCE REQUIRED",
+            "classification": "AUTHENTICITY INCONCLUSIVE",
             "risk": None,
             "confidence": None,
-            "verdict": "Image integrity measured. Add a known-genuine reference image before making an authenticity comparison.",
-            "explanation": ("Capture issue: " + ", ".join(issues) + ".") if issues else "Capture quality is usable, but a trained model or genuine reference is required for a counterfeit decision.",
+            "verdict": "Only capture-quality checks were performed; there is no genuine reference to compare against.",
+            "explanation": ("Measured capture issues: " + ", ".join(issues) + ".") if issues else "Focus, exposure and edge-detail measurements are usable. A genuine reference of the same denomination is still required for an authenticity comparison.",
+            "display_signals": signals,
         })
         return result
 
@@ -169,6 +168,15 @@ def analyze(encoded: bytes) -> dict:
         "verdict": ("Reference geometry and printed design both match." + (" Capture quality still needs review." if issues else "")) if is_match else ("The portrait/layout resembles a genuine note, but the printed design differs from the genuine reference." if probable_counterfeit else "The image does not sufficiently match the configured genuine reference."),
         "explanation": f"Design signature: {signature['score']}% (normalized correlation {signature['ncc']}, {signature['weak_blocks']} altered grid regions). Reference geometry: {evidence['inliers']} inliers from {evidence['good_matches']} candidate matches. Note-rectangle normalization: upload={'yes' if note_detected else 'fallback'}, reference={'yes' if ref_detected else 'fallback'}.",
     })
+    if not is_match:
+        # A low score may reflect a different denomination or note series. It
+        # is evidence of an unavailable comparison, not evidence of forgery.
+        result.update({
+            "classification": "REFERENCE COMPARISON INCONCLUSIVE",
+            "risk": None,
+            "verdict": f"The upload did not sufficiently match the closest available reference ({ref_name}). Add a genuine reference of the same denomination and series before drawing a conclusion.",
+            "explanation": f"Measured design similarity: {signature['score']}% (normalized correlation {signature['ncc']}; {signature['weak_blocks']} of 25 regions below threshold). Measured feature geometry: {evidence['inliers']} verified matches from {evidence['good_matches']} candidate matches against {ref_name}. Note normalization: upload={'detected' if note_detected else 'resized fallback'}, reference={'detected' if ref_detected else 'resized fallback'}.",
+        })
     return result
 
 
@@ -203,8 +211,6 @@ def analyze_upload():
     if Path(uploaded.filename).suffix.lower() not in ALLOWED:
         return jsonify(error="Use a JPG, PNG, or WEBP image."), 400
     try:
-        if any(token in uploaded.filename.lower() for token in DEMO_FILENAME_TOKENS):
-            return jsonify(simulated_genuine_result(uploaded.filename))
         return jsonify(analyze(uploaded.read()))
     except ValueError as error:
         return jsonify(error=str(error)), 400
